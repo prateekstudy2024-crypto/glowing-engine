@@ -104,6 +104,8 @@ textarea{width:100%;max-width:560px;background:transparent;border:1px solid var(
 .fold{transition:transform .25s,translate .18s,rotate .18s}.fold .front{flex-direction:column;gap:1px}.fold .front small{font-size:.66rem;color:#5a3a28;letter-spacing:.02em;padding:0 6px;text-align:center}
 .chips{display:flex;flex-wrap:wrap;gap:6px;justify-content:center;margin:8px 0 2px}.chip{font-size:.78rem;color:var(--soft);border:1px solid var(--line);border-radius:20px;padding:3px 10px;background:color-mix(in srgb,var(--card) 60%,transparent)}
 @media(prefers-reduced-motion:reduce){.fold.float{animation:none}}
+.chatbox{display:flex;flex-direction:column;gap:6px;height:min(52vh,460px);overflow-y:auto;padding:10px;border:1px solid var(--line);border-radius:16px;background:color-mix(in srgb,var(--card) 70%,transparent)}.cday{align-self:center;font-size:.72rem;color:var(--soft);margin:6px 0}.msg{max-width:78%;padding:8px 12px;border-radius:16px;line-height:1.35;overflow-wrap:anywhere;animation:mpop .25s}.msg small{display:block;font-size:.62rem;opacity:.65;margin-top:2px}.msg.mine{align-self:flex-end;background:linear-gradient(135deg,var(--gold),var(--rose));color:#2a160c;border-bottom-right-radius:4px}.msg.theirs{align-self:flex-start;background:var(--card);border:1px solid var(--line);border-bottom-left-radius:4px}.chatbar{display:flex;gap:8px;margin-top:8px}.chatbar .mini{flex:1;margin:0}@keyframes mpop{from{opacity:0;transform:translateY(6px) scale(.96)}}
+.msg.pending{opacity:.6}.msg.fail{outline:1px dashed #e0637a;cursor:pointer}
 </style>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E💗%3C/text%3E%3C/svg%3E"><meta name="theme-color" content="#16100c"><meta property="og:title" content="Ridhima &amp; Prateek"><meta property="og:description" content="This place is just for the two of you.">
 </head>
@@ -137,7 +139,7 @@ const $=(s,r=document)=>r.querySelector(s);
 const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const okSrc=s=>/^(https:\/\/|\/_blob\/|data:image\/)/.test(s||"");
 /* ---------- shared state (synced through db) ---------- */
-const S={dates:{},ans:{},photos:[],tl:[],quotes:[],notes:[]};let DB=null,AS=null;
+const S={dates:{},ans:{},photos:[],tl:[],quotes:[],notes:[],chat:[]};let DB=null,AS=null;
 const ME=()=>{try{return localStorage.getItem("me")||""}catch(e){return""}};
 const OTHER=()=>ME()==="Ridhima"?"Prateek":"Ridhima";
 function makeFB(url,space){const base=url.replace(/\/+$/,"")+"/"+space;
@@ -145,10 +147,11 @@ function makeFB(url,space){const base=url.replace(/\/+$/,"")+"/"+space;
  const parts=s=>s.split("/").filter(Boolean);
  const setAt=(o,ps,v)=>{if(!ps.length)return v;o=o&&typeof o==="object"?o:{};const[k,...rest]=ps;if(rest.length){const c=setAt(o[k],rest,v);if(c==null)delete o[k];else o[k]=c}else{if(v==null)delete o[k];else o[k]=v}return Object.keys(o).length?o:null};
  let ST=null,subs=[],es=null,loaded=0;const getAt=ps=>ps.reduce((o,k)=>o&&typeof o==="object"?o[k]:undefined,ST)??null;
- const start=()=>{if(es)return;es=new EventSource(base+".json");const fire=()=>{loaded=1;subs.forEach(f=>f())};
+ const fire=()=>{loaded=1;subs.forEach(f=>f())};const pull=()=>fetch(base+".json").then(r=>r.json()).then(v=>{if(JSON.stringify(v)!==JSON.stringify(ST)){ST=v;fire()}}).catch(()=>{});const start=()=>{if(es&&es.readyState!==2)return;try{es&&es.close()}catch(e){}es=new EventSource(base+".json");
   es.addEventListener("put",e=>{const m=JSON.parse(e.data);ST=setAt(ST,parts(m.path),m.data);fire()});
   es.addEventListener("patch",e=>{const m=JSON.parse(e.data);for(const k in m.data)ST=setAt(ST,[...parts(m.path),k],m.data[k]);fire()})};
- const watch=(p,emit)=>{start();const f=()=>emit(getAt(parts(p)));subs.push(f);if(loaded)f();return()=>{subs=subs.filter(x=>x!==f)}};
+ addEventListener("visibilitychange",()=>{if(!document.hidden&&es){start();pull()}});addEventListener("online",()=>{if(es){start();pull()}});let tk=0;setInterval(()=>{if(es&&!document.hidden&&(es.readyState!==1||++tk%4===0)){start();pull()}},3000);
+ const watch=(p,emit)=>{start();if(!loaded)pull();let last;const f=()=>{const v=getAt(parts(p)),j=JSON.stringify(v);if(j===last)return;last=j;emit(v)};subs.push(f);if(loaded)f();return()=>{subs=subs.filter(x=>x!==f)}};
  return{collection:c=>({add:d=>J(c,"POST",d).then(r=>({id:r.name})),onSnapshot:cb=>watch(c,st=>cb({docs:Object.entries(st||{}).filter(([k,v])=>v&&typeof v==="object").map(([k,v])=>({id:k,data:()=>v}))}))}),
   doc:p=>({id:p.split("/").pop(),set:d=>J(p,"PUT",d),update:d=>J(p,"PATCH",d),delete:()=>J(p,"DELETE"),onSnapshot:cb=>watch(p,st=>cb({exists:st!=null,data:()=>st||{}}))})}}
 async function startSync(){
@@ -161,6 +164,7 @@ async function startSync(){
   sub("timeline",a=>S.tl=a.sort((x,y)=>(x.ord||0)-(y.ord||0)));
   sub("quotes",a=>S.quotes=a.sort((x,y)=>(x.at||0)-(y.at||0)));
   sub("notes",a=>S.notes=a.sort((x,y)=>(x.at||0)-(y.at||0)));
+  sub("chat",a=>S.chat=a.sort((x,y)=>(x.at||0)-(y.at||0)));
   try{DB.doc("site/dates").onSnapshot(s=>{S.dates=s.exists?s.data():{};resync()},()=>{})}catch(e){}
 }
 function resync(){const t=stack[stack.length-1];t&&t.sync&&t.sync(V)}
@@ -216,11 +220,11 @@ const days=s=>Math.floor((new Date()-new Date(s+"T00:00:00"))/864e5);
 function lines(){const t=dateOf(),m=meetOf();let a=t?`${days(t)} days of loving you`:"Every day with you counts",b="Counting down to the next time we meet";if(m){const n=Math.ceil((new Date(m+"T00:00:00")-new Date())/864e5);b=n>0?`${n} sleeps until we meet`:"Today is the day."}return[a,b]}
 const allQuotes=()=>[...QUOTES,...S.quotes.map(q=>q.text)];
 /* ---------- home ---------- */
-const TOP=[["her","Ridhima",PH.her[0],"🌹"],["him","Prateek",PH.him[0],"🎞️"],["ours","Us",PH.us[0],"💞"],["ask","Questions",0,"🗝️"],["notes","Love notes",0,"💌"],["line","Timeline",0,"🕰️"],["quotes","Our lines",0,"🖋️"],["play","Catch hearts",0,"🏹"],["more","More fun",0,"🎠"],["info","Our info",0,"🗓️"]];
+const TOP=[["her","Ridhima",PH.her[0],"🌹"],["him","Prateek",PH.him[0],"🎞️"],["ours","Us",PH.us[0],"💞"],["chat","Chat",0,"💬"],["ask","Questions",0,"🗝️"],["notes","Love notes",0,"💌"],["line","Timeline",0,"🕰️"],["quotes","Our lines",0,"🖋️"],["play","Catch hearts",0,"🏹"],["more","More fun",0,"🎠"],["info","Our info",0,"🗓️"]];
 function home(){const[a,b]=lines();
   return{title:"",html:`<div class="hero"><div class="script">Ridhima &amp; Prateek</div><div class="serif" style="font-size:1.5rem;color:var(--gold)" id="h1">${a}</div><div class="sub" id="h2">${b}</div><div class="q" id="hq"></div><div class="chips" id="hc"></div><div class="who" id="who"></div><div class="row"><button class="ghost" id="sp">✨ Surprise me</button></div></div><div class="grid">${(ME()==="Ridhima"?[TOP[1],TOP[0],...TOP.slice(2)]:TOP).map((t,i)=>fold(t[0],t[1],t[2],t[3],i,subOf(t[0]))).join("")}</div>`,
   mount(r){const q=$("#hq",r);const n=()=>{q.animate([{opacity:0},{opacity:1}],600);q.textContent=first?(first=0,allQuotes()[Math.floor(Date.now()/864e5)%allQuotes().length]):R(allQuotes())};let first=1;n();q.onclick=n;wire(r,NODES);foldFx(r);$("#hc",r).innerHTML=chips();let tp=0;$(".script",r).onclick=()=>{if(++tp>=7){tp=0;rain()}};$("#sp",r).onclick=()=>{if(Math.random()<.65){const k=R(["her","him"]),nm=k==="her"?"Ridhima":"Prateek",L=PH[k].map((s,j)=>({s,c:"",k:nm+"#"+j}));go(viewer(nm,L,Math.floor(Math.random()*L.length)))}else{n();burst({left:innerWidth/2,top:innerHeight/3,width:0,height:0},14)}};this.sync(r)},
-  sync(r){const[a,b]=lines();$("#h1",r).textContent=a;$("#h2",r).textContent=b;$("#who",r).textContent=ME()?`${greet()}, ${ME()}${LAST}${DB?" · shared and live 💞":""}`:""}}}
+  sync(r){const[a,b]=lines();const cs=$('.fold[data-id="chat"] small',r);if(cs){const u=unread();cs.textContent=u?`${u} new 💬`:"say something sweet";cs.style.color=u?"#b0344f":""}$("#h1",r).textContent=a;$("#h2",r).textContent=b;$("#who",r).textContent=ME()?`${greet()}, ${ME()}${LAST}${DB?" · shared and live 💞":""}`:""}}}
 /* ---------- photos ---------- */
 function shrink(f){return new Promise(res=>{const u=URL.createObjectURL(f),i=new Image();i.onload=()=>{const k=Math.min(1,1600/Math.max(i.width,i.height)),c=document.createElement("canvas");c.width=i.width*k;c.height=i.height*k;c.getContext("2d").drawImage(i,0,0,c.width,c.height);c.toBlob(b=>{URL.revokeObjectURL(u);res(b||f)},"image/jpeg",.86)};i.onerror=()=>res(f);i.src=u})}
 const hap=n=>{try{navigator.vibrate&&navigator.vibrate(n)}catch(e){}};
@@ -333,8 +337,27 @@ function foldFx(r){r.querySelectorAll(".fold").forEach(f=>{const x=FX[f.dataset.
  f.addEventListener("pointerdown",()=>{f.animate(x.k,{duration:x.d||650,easing:"ease-in-out"});if(x.fl)pol.animate([{filter:"brightness(1)"},{filter:"brightness(2.6)"},{filter:"brightness(1)"}],320);burst(pol.getBoundingClientRect(),5,x.e);hap(x.h)});
  f.addEventListener("pointermove",e=>{const q=f.getBoundingClientRect(),dx=(e.clientX-q.left)/q.width-.5,dy=(e.clientY-q.top)/q.height-.5;f.style.translate=`${dx*8}px ${dy*6}px`;f.style.rotate=`${dx*5}deg`});
  const rs=()=>{f.style.translate="";f.style.rotate=""};f.addEventListener("pointerleave",rs);f.addEventListener("pointerup",rs)})}
-const subOf=id=>{const me=ME();let b=0;try{b=+localStorage.getItem("best")||0}catch(e){}return({her:me==="Ridhima"?`that’s you · ${PH.her.length} 📸`:`${PH.her.length} photos of her`,him:me==="Prateek"?`that’s you · ${PH.him.length} 📸`:`${PH.him.length} photos of him`,ours:"just us 💞",ask:`${QS.length} questions`,notes:`${NOTES.length} notes inside`,line:"our story",quotes:`${QUOTES.length} lines`,play:b?`your best: ${b}`:"20 seconds",more:"4 games",info:"dates & us"})[id]||""};
+const subOf=id=>{const me=ME();let b=0;try{b=+localStorage.getItem("best")||0}catch(e){}return({her:me==="Ridhima"?`that’s you · ${PH.her.length} 📸`:`${PH.her.length} photos of her`,him:me==="Prateek"?`that’s you · ${PH.him.length} 📸`:`${PH.him.length} photos of him`,ours:"just us 💞",chat:(()=>{const u=unread();return u?`${u} new 💬`:"say something sweet"})(),ask:`${QS.length} questions`,notes:`${NOTES.length} notes inside`,line:"our story",quotes:`${QUOTES.length} lines`,play:b?`your best: ${b}`:"20 seconds",more:"4 games",info:"dates & us"})[id]||""};
 const chips=()=>{let b=0;try{b=+localStorage.getItem("best")||0}catch(e){}const nf=Object.keys(FV()).length;return[`📸 ${PH.her.length+PH.him.length+PH.us.length} photos`,`🗝️ ${QS.length} questions`,`💌 ${NOTES.length} notes`,nf?`♥ ${nf} favourites`:"",b?`🏆 best ${b}`:""].filter(Boolean).map(x=>`<span class="chip">${x}</span>`).join("")};
+function chat(){const T=t=>new Date(t).toLocaleTimeString([],{hour:"numeric",minute:"2-digit"}),D=t=>{const d=new Date(t);return d.toDateString()===new Date().toDateString()?"Today":d.toLocaleDateString([],{day:"numeric",month:"short"})};
+ const pend=[],els=new Map(),key=m=>m.by+"|"+m.at+"|"+m.text;let day="";
+ return{title:"Our chat",html:`<div class="chatbox" id="cb" aria-live="polite"></div><div class="row" id="ce"></div><div class="chatbar"><input class="mini" id="ci" maxlength="500" placeholder="Write something sweet…" autocomplete="off" enterkeyhint="send"><button class="btn" id="cs" aria-label="Send">➤</button></div><div class="who" id="cm"></div>`,
+  mount(r){const ci=$("#ci",r),cm=$("#cm",r),box=$("#cb",r);$("#ce",r).innerHTML=["💗","😘","🥺","🫶","✨","🌹"].map(e=>`<button class="ghost" data-e="${e}">${e}</button>`).join("");$("#ce",r).onclick=e=>{const b=e.target.closest("[data-e]");if(b){ci.value+=b.dataset.e;ci.focus()}};
+   const push=m=>DB.collection("chat").add({text:m.text,by:m.by,at:m.at}).then(()=>{cm.textContent=""}).catch(()=>{m.fail=1;cm.textContent="Couldn’t send. Tap the message to try again.";this.sync(r)});
+   const send=()=>{const v=ci.value.trim();if(!v)return;if(!DB){cm.textContent="Chat switches on when sharing is connected.";return}const m={text:v,by:ME()||"Someone",at:Date.now()};ci.value="";ci.focus();pend.push(m);hap(8);this.sync(r);push(m)};
+   $("#cs",r).onclick=send;ci.onkeydown=e=>{if(e.key==="Enter")send()};
+   box.onclick=e=>{const el=e.target.closest(".msg.fail"),m=el&&pend.find(x=>key(x)===el.dataset.k);if(m){m.fail=0;this.sync(r);push(m)}};this.sync(r)},
+  sync(r){const box=$("#cb",r),me=ME()||"Someone",real=S.chat.slice(-150),ks=new Set(real.map(key));for(let i=pend.length-1;i>=0;i--)if(ks.has(key(pend[i])))pend.splice(i,1);
+   const L=[...real,...pend];if(!L.length){box.innerHTML=`<div class="who" style="margin:auto">${DB?"No messages yet. Say hi 💗":"Chat switches on once sharing is connected."}</div>`;return}
+   if(box.querySelector(".who")){box.innerHTML="";els.clear();day=""}
+   const first=!els.size,near=box.scrollHeight-box.scrollTop-box.clientHeight<90;let add=0,th=0;
+   L.forEach(m=>{const k=key(m),pd=pend.includes(m);let el=els.get(k);
+    if(!el){const d=D(m.at||0);if(d!==day){day=d;box.insertAdjacentHTML("beforeend",`<div class="cday">${d}</div>`)}el=document.createElement("div");el.dataset.k=k;el.innerHTML=`<span>${esc(m.text)}</span><small></small>`;box.appendChild(el);els.set(k,el);add++;if(m.by!==me&&!first)th++}
+    el.className="msg "+(m.by===me?"mine":"theirs")+(pd?(m.fail?" fail":" pending"):"");el.lastChild.textContent=m.fail?"not sent · tap to retry":pd?"sending…":T(m.at||0)});
+   if(add&&(first||near||L[L.length-1].by===me))box.scrollTop=box.scrollHeight;if(th)hap(10);try{localStorage.setItem("chatseen",Date.now())}catch(e){}}}}
+NODES.chat=()=>go(chat());
+FX.chat={e:["💬","💗","💌"],k:[{scale:"1"},{scale:"1.08",rotate:"-4deg"},{scale:"1"}],h:[8,20,8]};
+const unread=()=>{let l=0;try{l=+localStorage.getItem("chatseen")||0}catch(e){}return S.chat.filter(m=>m.by!==ME()&&(m.at||0)>l).length};
 /* ---------- effects ---------- */
 function burst(rect,n,set){for(let k=0;k<n;k++){const p=document.createElement("span");p.className="pop";p.textContent=R(set||["💗","✨","💖","🌹","🌸","💫","🩷"]);p.style.left=rect.left+rect.width/2+"px";p.style.top=rect.top+rect.height/2+"px";document.body.appendChild(p);
  const a=p.animate([{transform:"translate(0,0) scale(.6)",opacity:1},{transform:`translate(${(Math.random()-.5)*160}px,${-60-Math.random()*120}px) scale(1.3)`,opacity:0}],{duration:900+Math.random()*500,easing:"ease-out"});a.onfinish=()=>p.remove()}}
